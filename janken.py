@@ -18,7 +18,9 @@ def play(name, draws=0):
         rate = f.getframerate()
     # あいこが続くと、少しずつ声が速くなる
     speed = 1 + min(draws, 5) * 0.06
-    sd.play(audio, int(rate * speed), blocking=True)
+    if draws:
+        audio = audio[np.arange(0, len(audio), speed).astype(int)]
+    sd.play(audio, rate, blocking=True)
 
 
 def gesture(points):
