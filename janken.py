@@ -39,7 +39,8 @@ def gesture(points):
     return None
 
 
-def get_hand(camera, hands):
+def get_hand(camera, hands, wait_release=False):
+    empty_frames = 0
     last = None
     count = 0
     while True:
@@ -56,13 +57,21 @@ def get_hand(camera, hands):
             hand = gesture(points)
             for x, y in points.astype(int):
                 cv2.circle(image, (x, y), 4, (70, 240, 170), -1)
+        # あいこの後は、前の手が画面から消えるまで待つ
+        if wait_release:
+            empty_frames = 0 if result.multi_hand_landmarks else empty_frames + 1
+            if empty_frames >= 3:
+                wait_release = False
+            hand = None
         count = count + 1 if hand == last else 1
         last = hand
         label = labels[hand] if hand is not None else "Show one hand"
+        if wait_release:
+            label = "Draw! Move hand out"
         cv2.putText(image, label + "    Q: quit", (20, 45),
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (70, 240, 170), 2)
         cv2.imshow("Janken", image)
-        if cv2.waitKey(10) in [27, ord("q")] or cv2.getWindowProperty("Janken", cv2.WND_PROP_VISIBLE) < 1:
+        if cv2.waitKey(10) in [27, ord("q"), ord("Q")] or cv2.getWindowProperty("Janken", cv2.WND_PROP_VISIBLE) < 1:
             return None
         if hand is not None and count >= 3:
             return hand
@@ -73,14 +82,13 @@ def game(camera, hands):
     while True:
         pc = random.randrange(3)
         play("start" if draws == 0 else "draw", draws)
-        user = get_hand(camera, hands)
+        user = get_hand(camera, hands, wait_release=draws > 0)
         if user is None:
             return
         print("あなた：", names[user], " PC：", names[pc])
         if user == pc:
             draws += 1
-            print(f"あいこ {draws}回目！ もう一度手を出してください")
-            cv2.waitKey(650)
+            print(f"あいこ {draws}回目！ 一度手を画面の外に出してから、もう一度出してください")
             continue
         if (user, pc) in [(0, 1), (1, 2), (2, 0)]:
             print("あなたの勝ち！")
