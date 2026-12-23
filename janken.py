@@ -1,5 +1,6 @@
 import random
 import wave
+import time
 from pathlib import Path
 
 import cv2
@@ -42,7 +43,8 @@ def gesture(points):
 def get_hand(camera, hands, wait_release=False):
     empty_frames = 0
     last = None
-    count = 0
+    ready_at = None
+    stable_since = None
     while True:
         ok, image = camera.read()
         if not ok:
@@ -63,18 +65,31 @@ def get_hand(camera, hands, wait_release=False):
             if empty_frames >= 3:
                 wait_release = False
             hand = None
-        count = count + 1 if hand == last else 1
-        last = hand
-        label = labels[hand] if hand is not None else "Show one hand"
+        now = time.monotonic()
         if wait_release:
-            label = "Draw! Move hand out"
+            label = "Move hand out"
+        else:
+            if ready_at is None:
+                ready_at = now + 2
+            if now < ready_at:
+                label = f"Get ready: {ready_at - now:.1f}s"
+                hand = None
+            elif hand is None:
+                label = "Show one hand"
+            else:
+                if hand != last:
+                    stable_since = now
+                left = max(0, 1.0 - (now - stable_since))
+                label = f"{labels[hand]}  Hold: {left:.1f}s"
+        last = hand
+        cv2.rectangle(image, (0, 0), (image.shape[1], 65), (25, 25, 25), -1)
         cv2.putText(image, label + "    Q: quit", (20, 45),
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (70, 240, 170), 2)
         cv2.imshow("Janken", image)
         if cv2.waitKey(10) in [27, ord("q"), ord("Q")] or cv2.getWindowProperty("Janken", cv2.WND_PROP_VISIBLE) < 1:
             return None
-        if hand is not None and count >= 3:
-            return hand
+        if hand is not None and left == 0:
+            return hand, image
 
 
 def game(camera, hands):
@@ -82,20 +97,38 @@ def game(camera, hands):
     while True:
         pc = random.randrange(3)
         play("start" if draws == 0 else "draw", draws)
-        user = get_hand(camera, hands, wait_release=draws > 0)
-        if user is None:
+        shot = get_hand(camera, hands, wait_release=draws > 0)
+        if shot is None:
             return
+        user, image = shot
         print("あなた：", names[user], " PC：", names[pc])
+        if user == pc:
+            outcome = "DRAW"
+        elif (user, pc) in [(0, 1), (1, 2), (2, 0)]:
+            outcome = "YOU WIN!"
+        else:
+            outcome = "YOU LOSE!"
+        cv2.rectangle(image, (0, 0), (image.shape[1], 115), (25, 25, 25), -1)
+        cv2.putText(image, f"You: {labels[user]}    PC: {labels[pc]}", (20, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+        cv2.putText(image, outcome, (20, 95), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (70, 240, 170), 3)
+        cv2.imshow("Janken", image)
+        cv2.waitKey(1)
         if user == pc:
             draws += 1
             print(f"あいこ {draws}回目！ 一度手を画面の外に出してから、もう一度出してください")
-            continue
-        if (user, pc) in [(0, 1), (1, 2), (2, 0)]:
+        elif outcome == "YOU WIN!":
             print("あなたの勝ち！")
             play("win")
         else:
             print("あなたの負け！")
             play("lose")
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            if cv2.waitKey(25) in [27, ord("q"), ord("Q")] or cv2.getWindowProperty("Janken", cv2.WND_PROP_VISIBLE) < 1:
+                return
+        if user == pc:
+            continue
         return
 
 
