@@ -1,0 +1,103 @@
+import random
+import wave
+from pathlib import Path
+
+import cv2
+import mediapipe as mp
+import numpy as np
+import sounddevice as sd
+
+names = ["グー", "チョキ", "パー"]
+labels = ["ROCK", "SCISSORS", "PAPER"]
+sounds = Path(__file__).parent / "sounds"
+
+
+def play(name, draws=0):
+    with wave.open(str(sounds / (name + ".wav")), "rb") as f:
+        audio = np.frombuffer(f.readframes(f.getnframes()), dtype="<i2")
+        rate = f.getframerate()
+    # あいこが続くと、少しずつ声が速くなる
+    speed = 1 + min(draws, 5) * 0.06
+    if draws:
+        audio = audio[np.arange(0, len(audio), speed).astype(int)]
+    sd.play(audio, rate, blocking=True)
+
+
+def gesture(points):
+    # 手首から指先までと、第2関節までの距離を比べる
+    fingers = []
+    for tip in [8, 12, 16, 20]:
+        finger = np.linalg.norm(points[tip] - points[0])
+        joint = np.linalg.norm(points[tip - 2] - points[0])
+        fingers.append(finger > joint * 1.15)
+    if fingers == [False, False, False, False]:
+        return 0
+    if fingers == [True, True, False, False]:
+        return 1
+    if all(fingers):
+        return 2
+    return None
+
+
+def get_hand(camera, hands):
+    last = None
+    count = 0
+    while True:
+        ok, image = camera.read()
+        if not ok:
+            raise RuntimeError("カメラの画像が読み込めません")
+        image = cv2.flip(image, 1)
+        result = hands.process(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        hand = None
+        if result.multi_hand_landmarks:
+            marks = result.multi_hand_landmarks[0]
+            h, w = image.shape[:2]
+            points = np.array([[p.x * w, p.y * h] for p in marks.landmark])
+            hand = gesture(points)
+            for x, y in points.astype(int):
+                cv2.circle(image, (x, y), 4, (70, 240, 170), -1)
+        count = count + 1 if hand == last else 1
+        last = hand
+        label = labels[hand] if hand is not None else "Show one hand"
+        cv2.putText(image, label + "    Q: quit", (20, 45),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1, (70, 240, 170), 2)
+        cv2.imshow("Janken", image)
+        if cv2.waitKey(10) in [27, ord("q")] or cv2.getWindowProperty("Janken", cv2.WND_PROP_VISIBLE) < 1:
+            return None
+        if hand is not None and count >= 3:
+            return hand
+
+
+def game(camera, hands):
+    draws = 0
+    while True:
+        pc = random.randrange(3)
+        play("start" if draws == 0 else "draw", draws)
+        user = get_hand(camera, hands)
+        if user is None:
+            return
+        print("あなた：", names[user], " PC：", names[pc])
+        if user == pc:
+            draws += 1
+            print(f"あいこ {draws}回目！ もう一度手を出してください")
+            cv2.waitKey(650)
+            continue
+        if (user, pc) in [(0, 1), (1, 2), (2, 0)]:
+            print("あなたの勝ち！")
+            play("win")
+        else:
+            print("あなたの負け！")
+            play("lose")
+        return
+
+
+if __name__ == "__main__":
+    camera = cv2.VideoCapture(0)
+    try:
+        if not camera.isOpened():
+            raise SystemExit("カメラの使用許可を確認してください")
+        with mp.solutions.hands.Hands(max_num_hands=1) as hands:
+            game(camera, hands)
+    finally:
+        camera.release()
+        cv2.destroyAllWindows()
